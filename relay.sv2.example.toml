@@ -1,0 +1,23 @@
+# The secret path is relative to this file. Create it with sv2-keygen.
+control = "127.0.0.1:50051"
+sv2_secret_file = "relay-authority.key"
+sv2_nominal_hps = 2.0e14 # expected H/s of one translated ASIC
+sv2_share_ack_secs = 300
+
+[[inlets]]
+name = "asic"
+listen = "127.0.0.1:3333"
+initial_pool = "sv2-pool"
+protocol = "v1"
+
+[[inlets]]
+name = "native"
+listen = "127.0.0.1:3336"
+initial_pool = "sv2-pool"
+protocol = "v2"
+
+[[pools]]
+name = "sv2-pool"
+address = "127.0.0.1:4336"
+# Public test vector from section 4.7. Replace both endpoint and key with the pool's.
+sv2_authority = "9bXiEd8boQVhq7WddEcERUL5tyyJVFYdU8th3HfbNXK3Yw6GRXh"

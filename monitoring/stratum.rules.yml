@@ -1,0 +1,77 @@
+groups:
+  - name: stratum
+    interval: 30s
+    rules:
+      - alert: StratumMetricsTargetDown
+        expr: up{job=~"stratum-relay|stratum-balancer|stratum-payouts"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Prometheus не получает метрики {{ $labels.job }} с {{ $labels.instance }}.'
+
+      - alert: StratumFleetWithoutRelays
+        expr: stratum_fleet_nodes{job="stratum-balancer"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Координатор {{ $labels.instance }} три минуты не видит ни одной реплики relay.'
+
+      - alert: StratumPoolReservationAboveTarget
+        expr: |
+          stratum_pool_reserved_hps{job="stratum-balancer"}
+            > stratum_pool_target_hps{job="stratum-balancer"}
+        labels:
+          severity: critical
+        annotations:
+          summary: 'У пула {{ $labels.pool }} суммарный резерв хешрейта превышает цель координатора.'
+
+      - alert: StratumPoolTrafficBudgetExhausted
+        expr: increase(stratum_pool_traffic_denials_total{job="stratum-balancer"}[2m]) > 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Координатор продолжает отклонять запросы бюджета трафика к пулу {{ $labels.pool }}.'
+
+      # Take the increase per counter before pooling replicas so resets stay local.
+      - record: stratum:pool_rejected_shares:increase5m
+        expr: |
+          sum by (cluster, fleet, pool) (increase(stratum_pool_rejected_shares_total{job="stratum-relay"}[5m]))
+      - record: stratum:pool_decided_shares:increase5m
+        expr: |
+          sum by (cluster, fleet, pool) (increase(stratum_pool_accepted_shares_total{job="stratum-relay"}[5m]))
+            + stratum:pool_rejected_shares:increase5m
+
+      - alert: StratumPoolHighRejectRatio
+        expr: |
+          (stratum:pool_rejected_shares:increase5m / stratum:pool_decided_shares:increase5m > 0.05)
+            and (stratum:pool_decided_shares:increase5m >= 100)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'По пулу {{ $labels.pool }} доля локальных и upstream-отказов превышает 5%.'
+
+      - alert: StratumPoolUnresolvedSubmits
+        expr: |
+          sum by (cluster, fleet, pool) (increase(stratum_pool_unresolved_submits_total{job="stratum-relay"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Для пула {{ $labels.pool }} обнаружены submit с неопределённым исходом. Проверьте разрывы сессий и данные для сверки.'
+
+      - alert: StratumPayoutNeedsReview
+        expr: stratum_fpps_payments_in_review{job="stratum-payouts"} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'В журнале выплат {{ $labels.instance }} есть транзакция, требующая сверки с Bitcoin Core.'
+
+      - alert: StratumPayoutWalletErrors
+        expr: increase(stratum_fpps_wallet_errors_total{job="stratum-payouts"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Bitcoin Core вернул ошибку при обработке выплаты на {{ $labels.instance }}.'

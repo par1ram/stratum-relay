@@ -1,0 +1,45 @@
+# Bitcoin Stratum V1 TCP. Replace pool addresses with endpoints accepting your workers.
+control = "127.0.0.1:50051"
+ewma_secs = 120
+balance_interval_secs = 5
+max_moves_per_tick = 64
+move_cooldown_secs = 60
+tolerance_hps = 1.0e16 # 10 PH/s
+min_samples = 8
+
+# Illustrative rollout limits for each named pool, across the whole fleet.
+[pool_limits]
+connections = 64
+frames_per_second = 256
+bytes_per_second = 1048576
+
+[upstream_dials]
+per_second = 2
+burst = 4
+max_in_flight = 4
+
+[[inlets]]
+# Example only: replace with the maximum of the connected ASIC model.
+session_ceiling_hps = 200000000000000
+name = "asic"
+listen = "127.0.0.1:3333"
+initial_pool = "A"
+
+[[inlets]]
+# Set a proven upper bound for ALL workers before routing this proxy to a target.
+name = "proxy"
+listen = "127.0.0.1:3334"
+initial_pool = "A"
+
+[[pools]]
+name = "A"
+address = "127.0.0.1:4333"
+
+[[pools]]
+name = "B"
+address = "127.0.0.1:4334"
+target_hps = 1000000000000000000 # 1 EH/s, remaining work goes to A
+
+# Enable one shared target for all relay replicas. Every relay dials out.
+# [cluster]
+# endpoint = "https://coordinator.example.net:50052"

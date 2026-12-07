@@ -1,0 +1,153 @@
+rule_files:
+  - stratum.rules.yml
+evaluation_interval: 30s
+tests:
+  - name: scrape and fleet outages have separate grace periods
+    interval: 30s
+    input_series:
+      - series: 'up{job="stratum-relay",instance="edge",fleet="west"}'
+        values: '1 0x4 1'
+      - series: 'up{job="stratum-balancer",instance="bal",fleet="west"}'
+        values: '1x8'
+      - series: 'up{job="unrelated",instance="down"}'
+        values: '0x8'
+      - series: 'stratum_fleet_nodes{job="stratum-balancer",instance="bal",fleet="west"}'
+        values: '0x6 2x2'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: StratumMetricsTargetDown
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: StratumMetricsTargetDown
+        exp_alerts:
+          - exp_labels: {job: stratum-relay, instance: edge, fleet: west, severity: critical}
+            exp_annotations:
+              summary: Prometheus не получает метрики stratum-relay с edge.
+      - eval_time: 3m
+        alertname: StratumMetricsTargetDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: StratumFleetWithoutRelays
+        exp_alerts:
+          - exp_labels: {job: stratum-balancer, instance: bal, fleet: west, severity: critical}
+            exp_annotations:
+              summary: Координатор bal три минуты не видит ни одной реплики relay.
+      - eval_time: 3m30s
+        alertname: StratumFleetWithoutRelays
+        exp_alerts: []
+
+  - name: only the coordinator reservation and matching target are comparable
+    interval: 30s
+    input_series:
+      - series: 'stratum_pool_target_hps{job="stratum-balancer",instance="bal",cluster="c",fleet="west",pool="B"}'
+        values: '1000x3'
+      - series: 'stratum_pool_reserved_hps{job="stratum-balancer",instance="bal",cluster="c",fleet="west",pool="B"}'
+        values: '1000 1001 900'
+      - series: 'stratum_pool_estimated_hps{job="stratum-balancer",instance="bal",cluster="c",fleet="west",pool="B"}'
+        values: '1500x3'
+      - series: 'stratum_pool_reserved_hps{job="stratum-relay",instance="edge",cluster="c",fleet="west",pool="B"}'
+        values: '2000x3'
+      - series: 'stratum_pool_reserved_hps{job="stratum-balancer",instance="bal",cluster="c",fleet="west",pool="uncapped"}'
+        values: '2000x3'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: StratumPoolReservationAboveTarget
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: StratumPoolReservationAboveTarget
+        exp_alerts:
+          - exp_labels: {job: stratum-balancer, instance: bal, cluster: c, fleet: west, pool: B, severity: critical}
+            exp_annotations:
+              summary: У пула B суммарный резерв хешрейта превышает цель координатора.
+      - eval_time: 1m
+        alertname: StratumPoolReservationAboveTarget
+        exp_alerts: []
+
+  - name: sustained traffic refusal versus a single protective refusal
+    interval: 30s
+    input_series:
+      - series: 'stratum_pool_traffic_denials_total{job="stratum-balancer",pool="A",instance="bal"}'
+        values: '0+1x9'
+      - series: 'stratum_pool_traffic_denials_total{job="stratum-balancer",pool="B",instance="bal"}'
+        values: '0 1x8'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: StratumPoolTrafficBudgetExhausted
+        exp_alerts:
+          - exp_labels: {job: stratum-balancer, instance: bal, pool: A, severity: warning}
+            exp_annotations:
+              summary: Координатор продолжает отклонять запросы бюджета трафика к пулу A.
+
+  - name: fleet-wide reject ratios are weighted by shares and isolated between fleets and pools
+    interval: 30s
+    input_series:
+      - series: 'stratum_pool_accepted_shares_total{job="stratum-relay",instance="edge1",cluster="c",fleet="west",pool="A"}'
+        values: '0+8x16'
+      - series: 'stratum_pool_rejected_shares_total{job="stratum-relay",instance="edge1",cluster="c",fleet="west",pool="A"}'
+        values: '0+2x16'
+      - series: 'stratum_pool_accepted_shares_total{job="stratum-relay",instance="edge2",cluster="c",fleet="west",pool="A"}'
+        values: '0+20x16'
+      - series: 'stratum_pool_rejected_shares_total{job="stratum-relay",instance="edge2",cluster="c",fleet="west",pool="A"}'
+        values: '0x16'
+      - series: 'stratum_pool_accepted_shares_total{job="stratum-relay",instance="edge3",cluster="c",fleet="east",pool="A"}'
+        values: '0+200x16'
+      - series: 'stratum_pool_rejected_shares_total{job="stratum-relay",instance="edge3",cluster="c",fleet="east",pool="A"}'
+        values: '0x16'
+      - series: 'stratum_pool_accepted_shares_total{job="stratum-relay",instance="edge1",cluster="c",fleet="west",pool="quiet"}'
+        values: '0x16'
+      - series: 'stratum_pool_rejected_shares_total{job="stratum-relay",instance="edge1",cluster="c",fleet="west",pool="quiet"}'
+        values: '0+1x16'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: StratumPoolHighRejectRatio
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: StratumPoolHighRejectRatio
+        exp_alerts:
+          - exp_labels: {cluster: c, fleet: west, pool: A, severity: warning}
+            exp_annotations:
+              summary: По пулу A доля локальных и upstream-отказов превышает 5%.
+
+  - name: lost responses fire promptly and counter reset alone is quiet
+    interval: 30s
+    input_series:
+      - series: 'stratum_pool_unresolved_submits_total{job="stratum-relay",instance="edge1",cluster="c",fleet="west",pool="A"}'
+        values: '0 1x12'
+      - series: 'stratum_pool_unresolved_submits_total{job="stratum-relay",instance="edge2",cluster="c",fleet="west",pool="A"}'
+        values: '0x13'
+      - series: 'stratum_pool_unresolved_submits_total{job="stratum-relay",instance="edge3",cluster="c",fleet="east",pool="A"}'
+        values: '9x2 0x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: StratumPoolUnresolvedSubmits
+        exp_alerts:
+          - exp_labels: {cluster: c, fleet: west, pool: A, severity: warning}
+            exp_annotations:
+              summary: Для пула A обнаружены submit с неопределённым исходом. Проверьте разрывы сессий и данные для сверки.
+      - eval_time: 5m30s
+        alertname: StratumPoolUnresolvedSubmits
+        exp_alerts: []
+
+  - name: conflicted payout or wallet error
+    interval: 30s
+    input_series:
+      - series: 'stratum_fpps_payments_in_review{job="stratum-payouts",instance="treasury"}'
+        values: '0 1 1 0'
+      - series: 'stratum_fpps_wallet_errors_total{job="stratum-payouts",instance="treasury"}'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: StratumPayoutNeedsReview
+        exp_alerts:
+          - exp_labels: {severity: critical, job: stratum-payouts, instance: treasury}
+            exp_annotations:
+              summary: В журнале выплат treasury есть транзакция, требующая сверки с Bitcoin Core.
+      - eval_time: 30s
+        alertname: StratumPayoutWalletErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: stratum-payouts, instance: treasury}
+            exp_annotations:
+              summary: Bitcoin Core вернул ошибку при обработке выплаты на treasury.
+      - eval_time: 90s
+        alertname: StratumPayoutNeedsReview
+        exp_alerts: []

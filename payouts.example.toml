@@ -1,0 +1,26 @@
+listen = "127.0.0.1:8787"
+network = "regtest"
+journal = "payments.wal"
+operator_token_file = "operator.token"
+metrics_token_file = "metrics.token"
+min_payout_sats = 10000
+reconcile_interval_secs = 60
+
+[addresses]
+# alice = "..."    # Paste the recipient wallet's regtest getnewaddress result.
+
+# Stable source partitions with separate credentials. Without this section the
+# operator can import attributed receipts directly for a local demonstration.
+# [sources]
+# west = "west.token"
+
+# A dedicated, loaded Bitcoin Core wallet enables signing and broadcasting.
+# Use absolute paths for cli and datadir.
+# [wallet]
+# cli = "/opt/bitcoin/bin/bitcoin-cli"
+# datadir = "/srv/bitcoin"
+# name = "stratum-treasury"
+# rpc_port = 18443
+# fee_sat_vb = 2
+# max_fee_sats = 2000
+# confirmations = 6

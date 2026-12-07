@@ -1,0 +1,17 @@
+/target/
+.DS_Store
+# Local runtime configuration, signing material, credentials and payout journals
+/relay.toml
+/payouts.toml
+.env
+.env.*
+!.env.example
+*.token
+*.key
+*.pem
+*.p12
+*.pfx
+*.wal
+wallet.dat
+.cookie
+__pycache__/

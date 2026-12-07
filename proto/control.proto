@@ -1,0 +1,115 @@
+syntax = "proto3";
+package stratum.relay.v1;
+
+// Snapshot reads a point-in-time view of each session. Move queues an
+// asynchronous handoff only if the session still owns the expected route.
+service RelayControl {
+  rpc Snapshot(Empty) returns (Telemetry);
+  rpc Move(MoveCommand) returns (MoveReply);
+  rpc Exchange(ExchangeCommand) returns (MoveReply);
+}
+message Empty {}
+message Telemetry {
+  repeated Session sessions = 1;
+  repeated Pool pools = 2;
+  double tolerance_hps = 3;
+  uint64 min_samples = 4;
+}
+message Session {
+  uint64 id = 1;
+  string source = 2;
+  string pool = 3; // empty while disconnected
+  uint64 epoch = 4;
+  double rate_hps = 5; // accepted difficulty-weighted work, exponential decay
+  uint64 accepted = 6;
+  uint64 rejected = 7;
+  bool movable = 8; // online, enough evidence, outside cooldown, no queued move
+  bool move_pending = 9;
+  string pending_pool = 10; // provisional destination until handoff completes
+  optional uint64 session_ceiling_hps = 12;
+  string protocol = 11; // downstream mining protocol: v1 or v2
+}
+message DurationBucket {
+  uint64 upper_micros = 1;
+  uint64 cumulative_count = 2;
+}
+message DurationHistogram {
+  repeated DurationBucket buckets = 1;
+  uint64 count = 2; // includes observations beyond the largest finite bucket
+  double sum_seconds = 3;
+}
+message Pool {
+  string name = 1;
+  string circuit = 2; // closed, open, half-open, probe-ready
+  optional double target_hps = 3; // absent for the pool receiving remaining work
+  uint64 failures = 4; // upstream failures observed during this process lifetime
+  double rate_hps = 5; // sum of EWMA rates currently routed here
+  uint32 sessions = 6;
+  string protocol = 7; // upstream mining protocol: v1 or v2
+  uint64 accepted_shares = 8; // lifetime of this relay process, including disconnected sessions
+  uint64 rejected_shares = 9; // upstream and locally rejected submits on this route
+  uint64 tcp_dial_attempts = 10; // including each subsequent DNS candidate
+  uint64 local_dial_refusals = 11; // rate or concurrency budget; no TCP attempt
+  AdmissionStatus admission = 13;
+  uint64 handoffs_completed = 14; uint64 handoffs_abandoned = 15;
+  DurationHistogram v1_submit_response = 16; // matched replies after a V1 socket write
+  DurationHistogram handoff_activation = 17; // successful requested routes only
+  uint64 unresolved_submits = 18; // submits abandoned without a conclusive reply; native V2 counted at connection close
+  uint64 cluster_dial_refusals = 12; // includes a coordinator that cannot be reached
+}
+message MoveCommand {
+  uint64 session_id = 1;
+  uint64 expected_epoch = 2;
+  string pool = 3;
+}
+// Both admissions succeed together. Each handoff then reports its actual route.
+message ExchangeCommand { MoveCommand first = 1; MoveCommand second = 2; }
+message MoveReply { string outcome = 1; } // queued or already-routed
+
+// Relays dial out to one coordinator. Commands in a reply belong only to
+// the reporter's process incarnation and the corresponding snapshot.
+service FleetControl {
+  rpc Reserve(ReserveRoute) returns (Empty);
+  rpc Renew(RenewRoutes) returns (RenewedRoutes);
+  rpc Dial(PoolKey) returns (DialTicket);
+  rpc FinishDial(DialTicket) returns (Empty);
+  rpc Traffic(TrafficRequest) returns (TrafficCredit);
+  rpc Report(NodeReport) returns (Decisions);
+  rpc Status(Empty) returns (FleetStatus);
+}
+message NodeReport { bytes instance = 1; uint64 sequence = 2; Telemetry snapshot = 3; }
+message Decisions { bytes instance = 1; uint64 sequence = 2; repeated ExchangeCommand actions = 3; }
+message NodeStatus {
+  string instance = 1; uint64 sequence = 2; uint64 age_ms = 3; uint32 sessions = 4; uint32 pending_moves = 5;
+  uint64 accepted_shares = 6; uint64 rejected_shares = 7;
+}
+message FleetPool { string name = 1; optional double target_hps = 2; double actual_hps = 3; double projected_hps = 4; AdmissionStatus admission = 5; }
+message FleetStatus {
+  repeated NodeStatus nodes = 1;
+  repeated FleetPool pools = 2;
+  uint64 reports = 3;
+  uint64 issued_moves = 4;
+  uint64 expired_nodes = 5;
+  uint64 lease_ms = 6;
+  bool warming_up = 7;
+  uint64 last_plan_us = 8;
+  uint64 admission_warmup_ms = 9; // zero once old route leases have drained
+}
+
+// Admission is serialized independently from the telemetry planner. IDs are
+// scoped to one random relay incarnation. A lost response only wastes capacity.
+message PoolKey { string name = 1; string address = 2; string authority = 3; }
+message ReserveRoute {
+  PoolKey pool = 1; string inlet = 2; bytes owner = 3; uint64 route = 4;
+  repeated uint64 retired = 5; optional uint64 session_ceiling_hps = 6;
+}
+message RenewRoutes { bytes owner = 1; repeated uint64 routes = 2; repeated uint64 retired = 3; }
+message RenewedRoutes { repeated uint64 routes = 1; }
+message DialTicket { bytes id = 1; uint64 ttl_ms = 2; }
+message TrafficRequest { PoolKey pool = 1; uint64 frames = 2; uint64 bytes = 3; }
+message TrafficCredit { uint64 frames = 1; uint64 bytes = 2; }
+message AdmissionStatus {
+  uint64 free_connections = 7; optional string free_target_hps = 8;
+  uint64 live_slots = 1; string reserved_hps = 2; uint64 denied_routes = 3;
+  uint64 denied_dials = 4; uint64 denied_traffic = 5; uint64 granted_dials = 6;
+}
